@@ -5,15 +5,18 @@ DIT_NAME = "MiaoMiao_Anima_LH3D2.9B_1.0.safetensors"
 VAE_NAME = "qwen_image_vae.safetensors"
 TXT_NAME = "anima_baseV10_txt.safetensors"
 OUTPUT_PATH = "C:\\Users\\Tony\\Downloads\\"
-HEIGHT = 1560
-WIDTH = 920
+HEIGHT = 1536
+WIDTH = 960
 CFG_SCALE = 4
 CFG_BATCH_SIZE = 2
 STEPS = 30
-NEGATIVE_PROMPT = "worst quality, low quality, score_1, score_2, score_3, artist name"
+MEMORY_SAVING = True
+NEGATIVE_PROMPT = "worst quality,low quality,score_1,score_2,score_3,artist name,lowres,(bad),text,extra toes,error,fewer,extra,missing,worst quality,jpeg artifacts,low quality,watermark,unfinished,displeasing,oldest,early,signature,artistic error,username,scan,[abstract],english text,shiny hair,"
 HOTWORDS = {
     "airki": "1girl,white hair,blue eyes,wolf ears",
 }
+
+assert HEIGHT % 16 == 0 and WIDTH % 16 == 0, "HEIGHT 和 WIDTH 必须为 16 的倍数"
 
 # fmt: off
 with tqdm(total=23, desc="Importing dependencies") as pbar:
@@ -23,7 +26,7 @@ with tqdm(total=23, desc="Importing dependencies") as pbar:
     pbar.update()
     from random import randint
     pbar.update()
-    from typing import cast
+    from typing import Any, cast
     pbar.update()
     import numpy as np
     pbar.update()
@@ -143,12 +146,22 @@ if (
     finally:
         torch.set_default_dtype(prev_dtype)
 
-dit = CosmosTransformer3DModel.from_pretrained(
-    transformer_cache, torch_dtype=torch.bfloat16
-).to("xpu")
-text_conditioner = AnimaTextConditioner.from_pretrained(
-    conditioner_cache, torch_dtype=torch.bfloat16
-).to("xpu")
+
+def load_dit():
+    return CosmosTransformer3DModel.from_pretrained(
+        transformer_cache, torch_dtype=torch.bfloat16
+    ).to("xpu")
+
+
+def load_text_conditioner():
+    return AnimaTextConditioner.from_pretrained(
+        conditioner_cache, torch_dtype=torch.bfloat16
+    ).to("xpu")
+
+
+dit = None if MEMORY_SAVING else load_dit()
+text_conditioner = None if MEMORY_SAVING else load_text_conditioner()
+
 
 # --- 2. 载入 VAE (带 models/.cache/ 缓存) ---
 vae_cache = Path("models/.cache") / Path(VAE_NAME).stem
@@ -166,9 +179,15 @@ if not (vae_cache / "config.json").exists():
     finally:
         torch.set_default_dtype(prev_dtype)
 
-vae = AutoencoderKLQwenImage.from_pretrained(vae_cache, torch_dtype=torch.bfloat16).to(
-    "xpu"
-)
+
+def load_vae():
+    return AutoencoderKLQwenImage.from_pretrained(
+        vae_cache, torch_dtype=torch.bfloat16
+    ).to("xpu")
+
+
+vae = None if MEMORY_SAVING else load_vae()
+
 
 # --- 3. 载入 Text Encoder & Tokenizers (带 models/.cache/ 缓存) ---
 txt_cache = Path("models/.cache") / Path(TXT_NAME).stem
@@ -199,9 +218,13 @@ if not (txt_cache / "config.json").exists():
     finally:
         torch.set_default_dtype(prev_dtype)
 
-text_encoder = Qwen3Model.from_pretrained(txt_cache, torch_dtype=torch.bfloat16).to(
-    "xpu"
-)
+
+def load_text_encoder():
+    return Qwen3Model.from_pretrained(txt_cache, torch_dtype=torch.bfloat16).to("xpu")
+
+
+text_encoder = None if MEMORY_SAVING else load_text_encoder()
+
 
 qwen_tokenizer_cache = Path("models/.cache/tokenizers/qwen")
 t5_tokenizer_cache = Path("models/.cache/tokenizers/t5")
@@ -221,17 +244,31 @@ if not t5_tokenizer_cache.exists():
 else:
     t5_tokenizer = T5Tokenizer.from_pretrained(t5_tokenizer_cache)
 
-scheduler = FlowMatchEulerDiscreteScheduler()
+scheduler = FlowMatchEulerDiscreteScheduler(shift=3.0)
+num_train_timesteps = scheduler.config["num_train_timesteps"]
 image_processor = VaeImageProcessor(vae_scale_factor=8)
+
+vae_cfg = cast(dict[str, Any], AutoencoderKLQwenImage.load_config(vae_cache))
+z_dim = vae_cfg["z_dim"]
+latents_mean = (
+    torch.tensor(vae_cfg["latents_mean"])
+    .view(1, z_dim, 1, 1, 1)
+    .to("xpu", torch.bfloat16)
+)
+latents_std = 1.0 / torch.tensor(vae_cfg["latents_std"]).view(
+    1, z_dim, 1, 1, 1
+).to("xpu", torch.bfloat16)
 
 history = InMemoryHistory()
 completer = init_tags(hotwords=HOTWORDS)
 
 gen = torch.Generator(device="xpu")
 MAX_SEED = np.iinfo("int32").max
+neg_prompt_embeds: torch.Tensor | None = None
 
 
 def encode_prompt(prompt_text: str, max_sequence_length: int = 512) -> torch.Tensor:
+    assert text_encoder is not None and text_conditioner is not None
     qwen_inputs = qwen_tokenizer(
         [prompt_text],
         padding="longest",
@@ -272,34 +309,41 @@ def draw(
     num_inference_steps: int = STEPS,
     guidance_scale: float = CFG_SCALE,
 ):
+    global dit, vae, text_encoder, text_conditioner, neg_prompt_embeds
     print(f"Current seed: {seed}")
 
     with torch.inference_mode():
         # 1. 文本编码阶段
+        if MEMORY_SAVING:
+            text_encoder = load_text_encoder()
+            text_conditioner = load_text_conditioner()
         prompt_embeds = encode_prompt(prompt_text)
-        negative_prompt_embeds = (
-            encode_prompt(NEGATIVE_PROMPT) if guidance_scale > 1.0 else None
-        )
+        if guidance_scale > 1.0:
+            if neg_prompt_embeds is None:
+                neg_prompt_embeds = encode_prompt(NEGATIVE_PROMPT)
+            negative_prompt_embeds = neg_prompt_embeds
+        else:
+            negative_prompt_embeds = None
+        if MEMORY_SAVING:
+            text_encoder = text_conditioner = None
+            gc.collect()
+            torch.xpu.empty_cache()
 
         # 2. 潜变量与调度器初始化
         sigmas = np.linspace(1.0, 1 / num_inference_steps, num_inference_steps).tolist()
         scheduler.set_timesteps(device="xpu", sigmas=sigmas)
-        timesteps = scheduler.timesteps
+        timesteps = cast(torch.Tensor, scheduler.timesteps)
         latent_h, latent_w = HEIGHT // 8, WIDTH // 8
-        pad_h, pad_w = latent_h % 2, latent_w % 2
         latents = torch.randn(
             (1, 16, 1, latent_h, latent_w),
             generator=gen.manual_seed(seed),
             device="xpu",
             dtype=torch.float32,
         )
-        padding_mask = latents.new_zeros(
-            1, 1, (latent_h + pad_h) * 8, (latent_w + pad_w) * 8, dtype=torch.bfloat16
-        )
-        if pad_h:
-            padding_mask[:, :, HEIGHT:, :] = 1.0
-        if pad_w:
-            padding_mask[:, :, :, WIDTH:] = 1.0
+        padding_mask = latents.new_zeros(1, 1, HEIGHT, WIDTH, dtype=torch.bfloat16)
+        timestep_inputs = (
+            timesteps.to(torch.bfloat16) / num_train_timesteps
+        ).unsqueeze(1).expand(-1, latents.shape[0])
 
         cfg_embeds: torch.Tensor | None = None
         if negative_prompt_embeds is not None and CFG_BATCH_SIZE >= 2:
@@ -313,14 +357,12 @@ def draw(
             cfg_embeds = torch.cat([negative_prompt_embeds, prompt_embeds], dim=0)
 
         # 3. 去噪循环
-        for t in tqdm(timesteps, desc="Denoising"):
+        if MEMORY_SAVING:
+            dit = load_dit()
+        assert dit is not None
+        for i, t in enumerate(tqdm(timesteps, desc="Denoising")):
             latent_model_input = latents.to(torch.bfloat16)
-            if pad_h or pad_w:
-                latent_model_input = F.pad(latent_model_input, (0, pad_w, 0, pad_h))
-            timestep = (
-                t.expand(latents.shape[0]).to(torch.bfloat16)
-                / scheduler.config["num_train_timesteps"]
-            )
+            timestep = timestep_inputs[i]
 
             if cfg_embeds is not None:
                 noise_pred_uncond, noise_pred_cond = dit(
@@ -362,9 +404,6 @@ def draw(
                     return_dict=False,
                 )[0]
 
-            if pad_h or pad_w:
-                noise_pred = noise_pred[:, :, :, :latent_h, :latent_w]
-
             latents = scheduler.step(
                 cast(torch.FloatTensor, noise_pred),
                 cast(torch.FloatTensor, t),
@@ -373,20 +412,25 @@ def draw(
             )[0]
             torch.xpu.synchronize()
 
+        if MEMORY_SAVING:
+            dit = None
+            del prompt_embeds, negative_prompt_embeds, cfg_embeds, padding_mask
+            gc.collect()
+            torch.xpu.empty_cache()
+
         # 4. VAE 解码阶段
-        latents = latents.to(vae.dtype)
-        z_dim = vae.config["z_dim"]
-        latents_mean = (
-            torch.tensor(vae.config["latents_mean"])
-            .view(1, z_dim, 1, 1, 1)
-            .to(latents.device, latents.dtype)
-        )
-        latents_std = 1.0 / torch.tensor(vae.config["latents_std"]).view(
-            1, z_dim, 1, 1, 1
-        ).to(latents.device, latents.dtype)
+        latents = latents.to(torch.bfloat16)
         latents = latents / latents_std + latents_mean
 
+        if MEMORY_SAVING:
+            vae = load_vae()
+        assert vae is not None
         image_tensor = vae.decode(latents, return_dict=False)[0][:, :, 0]
+        if MEMORY_SAVING:
+            vae = None
+            gc.collect()
+            torch.xpu.empty_cache()
+
         images = cast(
             list[Image.Image],
             image_processor.postprocess(image_tensor, output_type="pil"),
@@ -417,5 +461,9 @@ if __name__ == "__main__":
         try:
             draw(prompts, seed)
         except KeyboardInterrupt:
+            if MEMORY_SAVING:
+                dit = vae = text_encoder = text_conditioner = None
+                gc.collect()
+                torch.xpu.empty_cache()
             print("Drawing cancelled.")
             continue
