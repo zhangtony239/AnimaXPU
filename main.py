@@ -1,7 +1,7 @@
 from tqdm import tqdm
 
 # --- 配置区 ---
-DIT_NAME = "MiaoMiao RealSkin _Anima_v1.1zs_net.safetensors"
+DIT_NAME = "MiaoMiao_Anima_LH3D2.9B_1.0.safetensors"
 VAE_NAME = "qwen_image_vae.safetensors"
 TXT_NAME = "anima_baseV10_txt.safetensors"
 OUTPUT_PATH = "C:\\Users\\Tony\\Downloads\\"
@@ -12,7 +12,7 @@ CFG_BATCH_SIZE = 2
 STEPS = 30
 NEGATIVE_PROMPT = "worst quality, low quality, score_1, score_2, score_3, artist name"
 HOTWORDS = {
-    "airki": "1girl,white hair,blue eyes,cat ears",
+    "airki": "1girl,white hair,blue eyes,wolf ears",
 }
 
 # fmt: off
@@ -78,7 +78,7 @@ with tqdm(total=23, desc="Importing dependencies") as pbar:
 
 # 简化日志 & TF32 计算加速
 diffusers_logging.disable_progress_bar()
-transformers.utils.logging.set_verbosity_error()
+transformers.utils.logging.set_verbosity_error()  # ty: ignore[possibly-missing-submodule]
 # torch.set_float32_matmul_precision("high")
 
 # --- 1. 载入 DiT & Text Conditioner (带 models/.cache/ 缓存) ---
@@ -145,10 +145,10 @@ if (
 
 dit = CosmosTransformer3DModel.from_pretrained(
     transformer_cache, torch_dtype=torch.bfloat16
-).to("xpu")  # type: ignore
+).to("xpu")
 text_conditioner = AnimaTextConditioner.from_pretrained(
     conditioner_cache, torch_dtype=torch.bfloat16
-).to("xpu")  # type: ignore
+).to("xpu")
 
 # --- 2. 载入 VAE (带 models/.cache/ 缓存) ---
 vae_cache = Path("models/.cache") / Path(VAE_NAME).stem
@@ -167,7 +167,7 @@ if not (vae_cache / "config.json").exists():
         torch.set_default_dtype(prev_dtype)
 
 vae = AutoencoderKLQwenImage.from_pretrained(vae_cache, torch_dtype=torch.bfloat16).to(
-    "xpu"  # type: ignore
+    "xpu"
 )
 
 # --- 3. 载入 Text Encoder & Tokenizers (带 models/.cache/ 缓存) ---
@@ -200,7 +200,7 @@ if not (txt_cache / "config.json").exists():
         torch.set_default_dtype(prev_dtype)
 
 text_encoder = Qwen3Model.from_pretrained(txt_cache, torch_dtype=torch.bfloat16).to(
-    "xpu"  # type: ignore
+    "xpu"
 )
 
 qwen_tokenizer_cache = Path("models/.cache/tokenizers/qwen")
