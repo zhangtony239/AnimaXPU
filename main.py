@@ -24,7 +24,7 @@ CFG_SCALE = 4
 CFG_BATCH_SIZE = 2
 STEPS = 30
 ENABLE_COMPILE = True
-COMPILE_MODE = "default"
+COMPILE_MODE = "max-autotune-no-cudagraphs"
 NEGATIVE_PROMPT = "worst quality, low quality, score_1, score_2, score_3, artist name"
 HOTWORDS = {
     "airki": "1girl,white hair,blue eyes,wolf ears",
@@ -186,9 +186,13 @@ if not (vae_cache / "config.json").exists():
     finally:
         torch.set_default_dtype(prev_dtype)
 
-vae = AutoencoderKLQwenImage.from_pretrained(vae_cache, torch_dtype=torch.bfloat16).to(
-    "xpu"
+vae = (
+    AutoencoderKLQwenImage.from_pretrained(vae_cache, torch_dtype=torch.bfloat16)
+    .to("xpu")
+    .eval()
 )
+if ENABLE_COMPILE:
+    vae.decoder = torch.compile(vae.decoder, mode=COMPILE_MODE)
 
 # --- 3. 载入 Text Encoder & Tokenizers (带 models/.cache/ 缓存) ---
 txt_cache = Path("models/.cache") / Path(TXT_NAME).stem
