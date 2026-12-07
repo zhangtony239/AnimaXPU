@@ -1,16 +1,16 @@
-from tqdm import tqdm
-
 from msvc_env import setup_portable_msvc
 
 setup_portable_msvc()
+
+from tqdm import tqdm
 
 # --- 配置区 ---
 DIT_NAME = "MiaoMiao_Anima_LH3D2.9B_1.0.safetensors"
 VAE_NAME = "qwen_image_vae.safetensors"
 TXT_NAME = "anima_baseV10_txt.safetensors"
 OUTPUT_PATH = "C:\\Users\\Tony\\Downloads\\"
-HEIGHT = 1560
-WIDTH = 920
+HEIGHT = 1216
+WIDTH = 832
 CFG_SCALE = 4
 CFG_BATCH_SIZE = 2
 STEPS = 30
@@ -225,7 +225,7 @@ if not t5_tokenizer_cache.exists():
 else:
     t5_tokenizer = T5Tokenizer.from_pretrained(t5_tokenizer_cache)
 
-scheduler = FlowMatchEulerDiscreteScheduler()
+scheduler = FlowMatchEulerDiscreteScheduler(shift=3)
 image_processor = VaeImageProcessor(vae_scale_factor=8)
 
 history = InMemoryHistory()
