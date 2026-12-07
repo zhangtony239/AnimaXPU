@@ -1,10 +1,13 @@
+import builtins
 import os
-from pathlib import Path
+import sys
+from pathlib import Path, WindowsPath
 
 from msvc_env import setup_portable_msvc
 
 setup_portable_msvc()
 
+os.environ.setdefault("PYTHONUTF8", "1")
 _COMPILED_CACHE_DIR = Path(__file__).resolve().parent / "models" / ".compiled"
 os.environ.setdefault(
     "TORCHINDUCTOR_CACHE_DIR", str(_COMPILED_CACHE_DIR / "inductor")
@@ -164,6 +167,25 @@ dit = (
     .eval()
 )
 if ENABLE_COMPILE:
+    if sys.platform == "win32" and not sys.flags.utf8_mode:
+        # Triton Intel 后端读取内置 .c/.cpp 文件时未显式指定 encoding="utf-8"，中文 Windows 默认 GBK 会报 UnicodeDecodeError
+        import triton.backends.intel.compiler as _intel_compiler
+        import triton.backends.intel.driver as _intel_driver
+        import triton.backends.intel.extension_utils as _intel_ext
+
+        class _Utf8Path(WindowsPath):
+            def read_text(self, encoding=None, errors=None):
+                return super().read_text(encoding=encoding or "utf-8", errors=errors)
+
+        def _utf8_open(file, mode="r", buffering=-1, encoding=None, *args, **kwargs):
+            if "b" not in mode and encoding is None:
+                encoding = "utf-8"
+            return builtins.open(file, mode, buffering, encoding, *args, **kwargs)
+
+        for _mod in (_intel_driver, _intel_compiler, _intel_ext):
+            for _attr, _val in (("Path", _Utf8Path), ("open", _utf8_open)):
+                setattr(_mod, _attr, _val)
+
     # dynamic=True 避免不同 prompt 长度触发重复编译
     dit = torch.compile(dit, mode=COMPILE_MODE, dynamic=True)
 text_conditioner = AnimaTextConditioner.from_pretrained(
