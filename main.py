@@ -1,5 +1,9 @@
 from tqdm import tqdm
 
+from msvc_env import setup_portable_msvc
+
+setup_portable_msvc()
+
 # --- 配置区 ---
 DIT_NAME = "MiaoMiao_Anima_LH3D2.9B_1.0.safetensors"
 VAE_NAME = "qwen_image_vae.safetensors"
