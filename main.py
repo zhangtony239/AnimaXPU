@@ -1,6 +1,15 @@
+import os
+from pathlib import Path
+
 from msvc_env import setup_portable_msvc
 
 setup_portable_msvc()
+
+_COMPILED_CACHE_DIR = Path(__file__).resolve().parent / "models" / ".compiled"
+os.environ.setdefault(
+    "TORCHINDUCTOR_CACHE_DIR", str(_COMPILED_CACHE_DIR / "inductor")
+)
+os.environ.setdefault("TRITON_CACHE_DIR", str(_COMPILED_CACHE_DIR / "triton"))
 
 from tqdm import tqdm
 
@@ -14,15 +23,15 @@ WIDTH = 832
 CFG_SCALE = 4
 CFG_BATCH_SIZE = 2
 STEPS = 30
+ENABLE_COMPILE = True
+COMPILE_MODE = "default"
 NEGATIVE_PROMPT = "worst quality, low quality, score_1, score_2, score_3, artist name"
 HOTWORDS = {
     "airki": "1girl,white hair,blue eyes,wolf ears",
 }
 
 # fmt: off
-with tqdm(total=23, desc="Importing dependencies") as pbar:
-    from pathlib import Path
-    pbar.update()
+with tqdm(total=22, desc="Importing dependencies") as pbar:
     import gc
     pbar.update()
     from random import randint
@@ -147,9 +156,16 @@ if (
     finally:
         torch.set_default_dtype(prev_dtype)
 
-dit = CosmosTransformer3DModel.from_pretrained(
-    transformer_cache, torch_dtype=torch.bfloat16
-).to("xpu")
+dit = (
+    CosmosTransformer3DModel.from_pretrained(
+        transformer_cache, torch_dtype=torch.bfloat16
+    )
+    .to("xpu")
+    .eval()
+)
+if ENABLE_COMPILE:
+    # dynamic=True 避免不同 prompt 长度触发重复编译
+    dit = torch.compile(dit, mode=COMPILE_MODE, dynamic=True)
 text_conditioner = AnimaTextConditioner.from_pretrained(
     conditioner_cache, torch_dtype=torch.bfloat16
 ).to("xpu")
