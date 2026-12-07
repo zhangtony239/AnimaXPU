@@ -8,6 +8,7 @@ import warnings
 from pathlib import Path
 
 _DEFAULT_MSVC_DIR = Path(__file__).resolve().parent / "msvc"
+_DEFAULT_LEVEL_ZERO_DIR = Path(__file__).resolve().parent / "level_zero"
 
 
 def _latest_subdir(parent: Path) -> Path | None:
@@ -36,20 +37,40 @@ def _prepend_env_paths(var_name: str, entries: list[Path]) -> None:
     os.environ[var_name] = os.pathsep.join(merged)
 
 
+def setup_portable_level_zero(level_zero_dir: Path | str | None = None) -> bool:
+    """Point ``LEVEL_ZERO_V1_SDK_PATH`` at the project-local ``level_zero/`` SDK."""
+    root = (
+        Path(level_zero_dir)
+        if level_zero_dir is not None
+        else _DEFAULT_LEVEL_ZERO_DIR
+    )
+    has_header = (root / "include" / "level_zero" / "ze_api.h").is_file()
+    has_lib = (root / "lib" / "ze_loader.lib").is_file()
+    if not (has_header and has_lib):
+        return False
+
+    os.environ.setdefault("LEVEL_ZERO_V1_SDK_PATH", str(root))
+    return True
+
+
 def setup_portable_msvc(
     msvc_dir: Path | str | None = None,
     *,
     host: str = "x64",
     target: str = "x64",
     strict: bool = False,
+    level_zero_dir: Path | str | None = None,
 ) -> bool:
     """Inject project-local portable MSVC and Windows SDK paths into ``os.environ``.
 
-    Leaves ``CXX`` unset so Windows ``PATH`` resolution yields ``cl.EXE``, which
-    satisfies both ``torch._inductor`` and ``triton.runtime.build``.
+    Also configures ``LEVEL_ZERO_V1_SDK_PATH`` if a project-local ``level_zero/``
+    SDK is present, and leaves ``CXX`` unset so Windows ``PATH`` resolution yields
+    ``cl.EXE`` (required by both ``torch._inductor`` and ``triton.runtime.build``).
     """
     if sys.platform != "win32":
         return False
+
+    setup_portable_level_zero(level_zero_dir)
 
     root = Path(msvc_dir) if msvc_dir is not None else _DEFAULT_MSVC_DIR
     vc_root = _latest_subdir(root / "VC" / "Tools" / "MSVC")
