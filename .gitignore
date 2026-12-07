@@ -225,5 +225,6 @@ __marimo__/
 # models
 models/*.safetensors
 
-# Portable MSVC toolchain
+# Portable MSVC & Level Zero toolchains
 msvc/
+level_zero/
