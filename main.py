@@ -1,3 +1,4 @@
+import argparse
 import builtins
 import os
 import sys
@@ -11,6 +12,22 @@ os.environ.setdefault("PYTHONUTF8", "1")
 _COMPILED_CACHE_DIR = Path(__file__).resolve().parent / "models" / ".compiled"
 os.environ.setdefault("TORCHINDUCTOR_CACHE_DIR", str(_COMPILED_CACHE_DIR / "inductor"))
 os.environ.setdefault("TRITON_CACHE_DIR", str(_COMPILED_CACHE_DIR / "triton"))
+
+
+def _parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument("--help", action="help", help="show this help message and exit")
+    parser.add_argument(
+        "-h",
+        "--history",
+        choices=["on", "off"],
+        default="on",
+        help="persist prompt history under tags/.history/ (default: on); pass off to use InMemoryHistory",
+    )
+    return parser.parse_args()
+
+
+ARGS = _parse_args()
 
 from tqdm import tqdm
 
@@ -32,7 +49,7 @@ HOTWORDS = {
 }
 
 # fmt: off
-with tqdm(total=21, desc="Importing dependencies") as pbar:
+with tqdm(total=22, desc="Importing dependencies") as pbar:
     import gc
     pbar.update()
     from random import randint
@@ -85,6 +102,8 @@ with tqdm(total=21, desc="Importing dependencies") as pbar:
     from prompt_toolkit import prompt
     pbar.update()
     from prompt_toolkit.history import InMemoryHistory
+    pbar.update()
+    from tags.History import DailyFileHistory
     pbar.update()
 # fmt: on
 
@@ -297,7 +316,7 @@ prompt_encoder = AnimaPromptEncoder(
 scheduler = FlowMatchEulerDiscreteScheduler(shift=3)
 image_processor = VaeImageProcessor(vae_scale_factor=8)
 
-history = InMemoryHistory()
+history = InMemoryHistory() if ARGS.history == "off" else DailyFileHistory()
 completer = init_tags(hotwords=HOTWORDS)
 
 gen = torch.Generator(device="xpu")

@@ -229,3 +229,6 @@ models/*.safetensors
 # Portable MSVC & Level Zero toolchains
 msvc/
 level_zero/
+
+# Prompt history
+tags/.history/
