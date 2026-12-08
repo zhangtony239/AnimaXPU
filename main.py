@@ -9,9 +9,7 @@ setup_portable_msvc()
 
 os.environ.setdefault("PYTHONUTF8", "1")
 _COMPILED_CACHE_DIR = Path(__file__).resolve().parent / "models" / ".compiled"
-os.environ.setdefault(
-    "TORCHINDUCTOR_CACHE_DIR", str(_COMPILED_CACHE_DIR / "inductor")
-)
+os.environ.setdefault("TORCHINDUCTOR_CACHE_DIR", str(_COMPILED_CACHE_DIR / "inductor"))
 os.environ.setdefault("TRITON_CACHE_DIR", str(_COMPILED_CACHE_DIR / "triton"))
 
 from tqdm import tqdm
@@ -28,13 +26,13 @@ CFG_BATCH_SIZE = 2
 STEPS = 30
 ENABLE_COMPILE = True
 COMPILE_MODE = "max-autotune-no-cudagraphs"
-NEGATIVE_PROMPT = "worst quality, low quality, score_1, score_2, score_3, artist name"
+NEGATIVE_PROMPT = "worst quality,low quality,score_1,score_2,score_3,artist name,simple background,lowres,(bad),text,extra toes,error,fewer,extra,missing,worst quality,jpeg artifacts,low quality,watermark,unfinished,displeasing,oldest,early,signature,artistic error,username,scan,[abstract],english text,shiny hair,"
 HOTWORDS = {
     "airki": "1girl,white hair,blue eyes,wolf ears",
 }
 
 # fmt: off
-with tqdm(total=22, desc="Importing dependencies") as pbar:
+with tqdm(total=21, desc="Importing dependencies") as pbar:
     import gc
     pbar.update()
     from random import randint
@@ -53,11 +51,7 @@ with tqdm(total=22, desc="Importing dependencies") as pbar:
     pbar.update()
     import transformers
     pbar.update()
-    from transformers import Qwen2Tokenizer
-    pbar.update()
     from transformers import Qwen3Config, Qwen3Model
-    pbar.update()
-    from transformers import T5Tokenizer
     pbar.update()
     from diffusers.utils import logging as diffusers_logging
     pbar.update()
@@ -85,6 +79,8 @@ with tqdm(total=22, desc="Importing dependencies") as pbar:
     )
     pbar.update()
     from tags.TagCompleter import init_tags
+    pbar.update()
+    from tokenlizer import AnimaPromptEncoder, apply_hotwords, load_tokenizers
     pbar.update()
     from prompt_toolkit import prompt
     pbar.update()
@@ -249,23 +245,15 @@ text_encoder = Qwen3Model.from_pretrained(txt_cache, torch_dtype=torch.bfloat16)
     "xpu"
 )
 
-qwen_tokenizer_cache = Path("models/.cache/tokenizers/qwen")
-t5_tokenizer_cache = Path("models/.cache/tokenizers/t5")
-if not qwen_tokenizer_cache.exists():
-    qwen_tokenizer = Qwen2Tokenizer.from_pretrained(
-        "circlestone-labs/Anima-Base-v1.0-Diffusers", subfolder="tokenizer"
-    )
-    qwen_tokenizer.save_pretrained(qwen_tokenizer_cache)
-else:
-    qwen_tokenizer = Qwen2Tokenizer.from_pretrained(qwen_tokenizer_cache)
-
-if not t5_tokenizer_cache.exists():
-    t5_tokenizer = T5Tokenizer.from_pretrained(
-        "circlestone-labs/Anima-Base-v1.0-Diffusers", subfolder="t5_tokenizer"
-    )
-    t5_tokenizer.save_pretrained(t5_tokenizer_cache)
-else:
-    t5_tokenizer = T5Tokenizer.from_pretrained(t5_tokenizer_cache)
+qwen_tokenizer, t5_tokenizer = load_tokenizers()
+prompt_encoder = AnimaPromptEncoder(
+    qwen_tokenizer=qwen_tokenizer,
+    t5_tokenizer=t5_tokenizer,
+    text_encoder=text_encoder,
+    text_conditioner=text_conditioner,
+    device="xpu",
+    dtype=torch.bfloat16,
+)
 
 scheduler = FlowMatchEulerDiscreteScheduler(shift=3)
 image_processor = VaeImageProcessor(vae_scale_factor=8)
@@ -275,41 +263,6 @@ completer = init_tags(hotwords=HOTWORDS)
 
 gen = torch.Generator(device="xpu")
 MAX_SEED = np.iinfo("int32").max
-
-
-def encode_prompt(prompt_text: str, max_sequence_length: int = 512) -> torch.Tensor:
-    qwen_inputs = qwen_tokenizer(
-        [prompt_text],
-        padding="longest",
-        max_length=max_sequence_length,
-        truncation=True,
-        return_tensors="pt",
-    )
-    qwen_ids = qwen_inputs.input_ids.to("xpu")
-    qwen_mask = qwen_inputs.attention_mask.to("xpu")
-    qwen_embeds = text_encoder(
-        input_ids=qwen_ids,
-        attention_mask=qwen_mask,
-        output_hidden_states=False,
-    ).last_hidden_state.to(dtype=torch.bfloat16)
-    qwen_embeds = qwen_embeds * qwen_mask.to(qwen_embeds).unsqueeze(-1)
-
-    t5_inputs = t5_tokenizer(
-        [prompt_text],
-        padding="longest",
-        max_length=max_sequence_length,
-        truncation=True,
-        return_tensors="pt",
-    )
-    t5_ids = t5_inputs.input_ids.to("xpu")
-    t5_mask = t5_inputs.attention_mask.to("xpu")
-
-    return text_conditioner(
-        source_hidden_states=qwen_embeds,
-        target_input_ids=t5_ids,
-        target_attention_mask=t5_mask,
-        source_attention_mask=qwen_mask,
-    ).to(dtype=torch.bfloat16)
 
 
 def draw(
@@ -322,9 +275,9 @@ def draw(
 
     with torch.inference_mode():
         # 1. 文本编码阶段
-        prompt_embeds = encode_prompt(prompt_text)
+        prompt_embeds = prompt_encoder.encode(prompt_text)
         negative_prompt_embeds = (
-            encode_prompt(NEGATIVE_PROMPT) if guidance_scale > 1.0 else None
+            prompt_encoder.encode(NEGATIVE_PROMPT) if guidance_scale > 1.0 else None
         )
 
         # 2. 潜变量与调度器初始化
@@ -457,9 +410,7 @@ if __name__ == "__main__":
             )
         else:
             seed = randint(0, MAX_SEED)
-        prompt_tags = [t.strip() for t in prompts.split(",")]
-        processed_tags = [HOTWORDS.get(t.lower(), t) for t in prompt_tags]
-        prompts = ",".join(processed_tags)
+        prompts = apply_hotwords(prompts, HOTWORDS)
         try:
             draw(prompts, seed)
         except KeyboardInterrupt:

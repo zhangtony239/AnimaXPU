@@ -40,9 +40,7 @@ def _prepend_env_paths(var_name: str, entries: list[Path]) -> None:
 def setup_portable_level_zero(level_zero_dir: Path | str | None = None) -> bool:
     """Point ``LEVEL_ZERO_V1_SDK_PATH`` at the project-local ``level_zero/`` SDK."""
     root = (
-        Path(level_zero_dir)
-        if level_zero_dir is not None
-        else _DEFAULT_LEVEL_ZERO_DIR
+        Path(level_zero_dir) if level_zero_dir is not None else _DEFAULT_LEVEL_ZERO_DIR
     )
     has_header = (root / "include" / "level_zero" / "ze_api.h").is_file()
     has_lib = (root / "lib" / "ze_loader.lib").is_file()
