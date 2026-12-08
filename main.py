@@ -162,7 +162,46 @@ dit = (
     .to("xpu")
     .eval()
 )
+def _load_compile_cache() -> None:
+    """Load all persisted torch.compiler mega-cache artifacts from `.compiled/`."""
+    cache_files = sorted(_COMPILED_CACHE_DIR.glob("compile_cache_*.bin"))
+    legacy_file = _COMPILED_CACHE_DIR / "compile_cache.bin"
+    if legacy_file.is_file():
+        cache_files.insert(0, legacy_file)
+    for cache_file in cache_files:
+        try:
+            torch.compiler.load_cache_artifacts(cache_file.read_bytes())
+        except Exception as exc:  # noqa: BLE001
+            print(f"Warning: failed to load compile cache {cache_file.name}: {exc}")
+
+
+def _save_compile_cache() -> None:
+    """Persist any newly compiled cache artifacts into `.compiled/`."""
+    try:
+        artifacts = torch.compiler.save_cache_artifacts()
+    except Exception as exc:  # noqa: BLE001
+        print(f"Warning: failed to serialize compile cache: {exc}")
+        return
+    if artifacts is None:
+        return
+    artifact_bytes, _ = artifacts
+    _COMPILED_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    existing = sorted(_COMPILED_CACHE_DIR.glob("compile_cache_*.bin"))
+    next_idx = (
+        max(
+            (int(p.stem.rsplit("_", 1)[-1]) for p in existing if p.stem.rsplit("_", 1)[-1].isdigit()),
+            default=-1,
+        )
+        + 1
+    )
+    (_COMPILED_CACHE_DIR / f"compile_cache_{next_idx:03d}.bin").write_bytes(
+        artifact_bytes
+    )
+
+
 if ENABLE_COMPILE:
+    torch._dynamo.config.caching_precompile = True
+    _load_compile_cache()
     if sys.platform == "win32" and not sys.flags.utf8_mode:
         # Triton Intel 后端读取内置 .c/.cpp 文件时未显式指定 encoding="utf-8"，中文 Windows 默认 GBK 会报 UnicodeDecodeError
         import triton.backends.intel.compiler as _intel_compiler
@@ -393,6 +432,8 @@ def draw(
         image = images[0]
 
     image.save(f"{OUTPUT_PATH}{seed}.png")
+    if ENABLE_COMPILE:
+        _save_compile_cache()
 
 
 if __name__ == "__main__":
