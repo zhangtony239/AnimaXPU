@@ -1,8 +1,6 @@
 import argparse
-import builtins
 import os
-import sys
-from pathlib import Path, WindowsPath
+from pathlib import Path
 
 from msvc_env import setup_portable_msvc
 
@@ -49,8 +47,14 @@ HOTWORDS = {
 }
 
 # fmt: off
-with tqdm(total=22, desc="Importing dependencies") as pbar:
+with tqdm(total=26, desc="Importing dependencies") as pbar:
+    import builtins
+    pbar.update()
     import gc
+    pbar.update()
+    import sys
+    pbar.update()
+    from pathlib import WindowsPath
     pbar.update()
     from random import randint
     pbar.update()
@@ -61,6 +65,8 @@ with tqdm(total=22, desc="Importing dependencies") as pbar:
     from PIL import Image
     pbar.update()
     import torch
+    pbar.update()
+    import torch._dynamo.guards
     pbar.update()
     import torch.nn.functional as F
     pbar.update()
@@ -110,6 +116,7 @@ with tqdm(total=22, desc="Importing dependencies") as pbar:
 # 简化日志 & TF32 计算加速
 diffusers_logging.disable_progress_bar()
 transformers.utils.logging.set_verbosity_error()  # ty: ignore[possibly-missing-submodule]
+torch._dynamo.guards.log.setLevel("ERROR")
 # torch.set_float32_matmul_precision("high")
 
 # --- 1. 载入 DiT & Text Conditioner (带 models/.cache/ 缓存) ---
