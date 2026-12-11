@@ -43,7 +43,7 @@ ENABLE_COMPILE = True
 COMPILE_MODE = "max-autotune-no-cudagraphs"
 NEGATIVE_PROMPT = "worst quality,low quality,score_1,score_2,score_3,artist name,simple background,lowres,(bad),text,extra toes,error,fewer,extra,missing,worst quality,jpeg artifacts,low quality,watermark,unfinished,displeasing,oldest,early,signature,artistic error,username,scan,[abstract],english text,shiny hair,"
 HOTWORDS = {
-    "airki": "1girl,white hair,blue eyes,wolf ears",
+    "airki": "1girl,white hair,blue eyes,cat ears",
 }
 
 # fmt: off
